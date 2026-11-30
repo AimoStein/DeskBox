@@ -9,9 +9,9 @@ internal static class SystemPower
 {
     internal static async Task ShutDownAsync(bool restart)
     {
-        // /t 0 不隐含 /f，Windows 可以提示用户保存未完成的工作。
+        // 关机时强制关闭阻止关机的应用，跳过 Windows 的确认界面。
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"),
-            restart ? "/r /t 0" : "/s /t 0")
+            restart ? "/r /t 0" : "/s /t 0 /f")
         {
             CreateNoWindow = true,
             UseShellExecute = false,

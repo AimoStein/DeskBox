@@ -41,7 +41,6 @@ internal partial class LauncherWindow : Window
     private (string Before, string Preview)? _searchComposition;
     private bool _searchRefreshQueued;
     private bool _interacting;
-    private bool _powerActionPending;
     private bool _draggingEntries;
     private bool _sectionVisualsDirty;
     private bool _sectionRefreshQueued;
@@ -100,9 +99,9 @@ internal partial class LauncherWindow : Window
         InstalledAppsButton.Click += (_, _) => OpenToolbarTarget("ms-settings:appsfeatures", "已安装的应用");
         var sleepAsync = sleep ?? SystemPower.SleepAsync;
         var shutDownAsync = shutDown ?? SystemPower.ShutDownAsync;
-        SleepButton.Click += async (_, _) => await RunPowerActionAsync("睡眠", sleepAsync);
-        RestartButton.Click += async (_, _) => await RunPowerActionAsync("重启", () => shutDownAsync(true));
-        ShutDownButton.Click += async (_, _) => await RunPowerActionAsync("关机", () => shutDownAsync(false));
+        BindPowerSwipe(SleepButton, "睡眠", sleepAsync);
+        BindPowerSwipe(RestartButton, "重启", () => shutDownAsync(true));
+        BindPowerSwipe(ShutDownButton, "关机", () => shutDownAsync(false));
         PreviewKeyDown += OnKeyDown;
         PreviewTextInput += (_, e) =>
         {
@@ -122,6 +121,7 @@ internal partial class LauncherWindow : Window
         {
             if (IsVisible) return;
             _groupGesture?.CancelDrag();
+            CancelPowerSwipe();
             EndSearchComposition();
             HideScrollbar(fade: false);
             ItemsScroll.ScrollToTop();
@@ -889,23 +889,6 @@ internal partial class LauncherWindow : Window
 
     private void ShowEntryWarning(string message) =>
         MessageBox.Show(this, message, "简桌", MessageBoxButton.OK, MessageBoxImage.Warning);
-
-    private async Task RunPowerActionAsync(string action, Func<Task> run)
-    {
-        if (_powerActionPending) return;
-        _powerActionPending = true;
-        try
-        {
-            await run();
-            if (IsVisible) Hide();
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            Log.Warn($"Windows {action}失败：{ex.Message}");
-            if (IsVisible) Interact(() => ShowEntryWarning($"无法让 Windows {action}。\n{ex.Message}"));
-        }
-        finally { _powerActionPending = false; }
-    }
 
     private ContextMenu GroupMenu(LaunchSection section, LauncherGroupBoard board)
     {

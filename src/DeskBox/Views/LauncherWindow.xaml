@@ -257,11 +257,22 @@
                     <Button x:Name="DownloadsButton" Content="{StaticResource DownloadsIcon}" ToolTip="下载" />
                     <Button x:Name="WindowsSettingsButton" Content="{StaticResource WindowsSettingsIcon}" ToolTip="Windows 设置" />
                     <Button x:Name="InstalledAppsButton" Content="{StaticResource InstalledAppsIcon}" ToolTip="已安装的应用" />
-                    <Button x:Name="SleepButton" Content="{StaticResource SleepIcon}" ToolTip="睡眠" />
-                    <Button x:Name="RestartButton" Content="{StaticResource RestartIcon}" ToolTip="重启" />
-                    <Button x:Name="ShutDownButton" Content="{StaticResource ShutDownIcon}" ToolTip="关机" />
+                    <Button x:Name="SleepButton" Content="{StaticResource SleepIcon}" />
+                    <Button x:Name="RestartButton" Content="{StaticResource RestartIcon}" />
+                    <Button x:Name="ShutDownButton" Content="{StaticResource ShutDownIcon}" />
                 </StackPanel>
             </Viewbox>
         </Grid>
+        <Canvas x:Name="PowerSwipeOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+            <Line x:Name="PowerSwipeGuide" Stroke="#A38CBDDD" StrokeThickness="2"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            <Border x:Name="PowerSwipeBadge" CornerRadius="9" BorderThickness="1.5" SnapsToDevicePixels="True">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="PowerSwipeLift" />
+                </Border.RenderTransform>
+                <Image x:Name="PowerSwipeIcon" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+            </Border>
+        </Canvas>
     </Grid>
 </Window>

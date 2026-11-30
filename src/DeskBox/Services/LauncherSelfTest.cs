@@ -395,10 +395,11 @@ internal static class LauncherSelfTest
             var searchBox = (Border)window.FindName("SearchBox");
             var scrollBottom = scroll.TranslatePoint(new Point(0, scroll.ActualHeight), root).Y;
             check("开始面板-简桌和系统图标在底部同一行并留出组间距，悬停显示名称",
-                toolbarButtons.Select(button => button.ToolTip).SequenceEqual(toolbarNames) &&
+                toolbarButtons.Select(System.Windows.Automation.AutomationProperties.GetName).SequenceEqual(toolbarNames) &&
+                toolbarButtons.Select(button => button.ToolTip).SequenceEqual(toolbarNames.Take(10)
+                    .Concat(toolbarNames.Skip(10).Select(name => $"{name}（按住上滑后松开）"))) &&
                 toolbarButtons.All(button => button.Focusable && button.ActualWidth > 0 &&
                     button.Content is System.Windows.Media.DrawingImage && HasRenderedImage(button) &&
-                    Equals(button.ToolTip, System.Windows.Automation.AutomationProperties.GetName(button)) &&
                     button.TranslatePoint(new Point(), root).Y == toolbarButtons[0].TranslatePoint(new Point(), root).Y) &&
                 toolbarButtons[0].TranslatePoint(new Point(), root).Y >= scrollBottom &&
                 toolbarButtons[3].TranslatePoint(new Point(), root).X -
@@ -407,8 +408,12 @@ internal static class LauncherSelfTest
             var powerButtonNames = new[] { "SleepButton", "RestartButton", "ShutDownButton" };
             foreach (var name in powerButtonNames)
                 ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            check("开始面板-睡眠、重启和关机单击直接执行对应动作",
-                powerActions.SequenceEqual(new[] { "睡眠", "重启", "关机" }), "");
+            check("开始面板-睡眠、重启和关机单击均不执行",
+                powerActions.Count == 0, "");
+            check("开始面板-电源手势只接受达到阈值的向上拖动",
+                LauncherWindow.IsPowerSwipe(new Vector(0, -48)) && LauncherWindow.IsPowerSwipe(new Vector(20, -60)) &&
+                !LauncherWindow.IsPowerSwipe(new Vector(0, -47)) && !LauncherWindow.IsPowerSwipe(new Vector(0, 60)) &&
+                !LauncherWindow.IsPowerSwipe(new Vector(90, -60)), "");
             check("开始面板-首屏贴合实际高度，所有应用在滚动时才创建",
                 scroll.ViewportHeight > 0 && Math.Abs(scroll.ViewportHeight - overviewFrame.ActualHeight) < 1 &&
                 AppsTop() >= scroll.ViewportHeight - 0.5 && ((StackPanel)appsPage).Children.Count == 0, "");
