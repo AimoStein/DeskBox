@@ -38,6 +38,7 @@ internal partial class LauncherWindow : Window
     private Action<bool>? _finishRename;
     private static readonly Lazy<string[]> ProgramsFolders = new(LauncherCatalog.ProgramsFolders);
     private LaunchEntry? _firstResult;
+    private Button? _pressedSearchResult;
     private (string Before, string Preview)? _searchComposition;
     private bool _searchRefreshQueued;
     private bool _interacting;
@@ -120,6 +121,7 @@ internal partial class LauncherWindow : Window
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) return;
+            _pressedSearchResult = null;
             _groupGesture?.CancelDrag();
             CancelPowerSwipe();
             EndSearchComposition();
@@ -247,7 +249,7 @@ internal partial class LauncherWindow : Window
 
     private void ResizeOverview()
     {
-        if (!IsVisible || _groupGesture is not null || !string.IsNullOrWhiteSpace(SearchText)) return;
+        if (!IsVisible || _groupGesture is not null || _pressedSearchResult is not null || !string.IsNullOrWhiteSpace(SearchText)) return;
         if (_dockedSettings is { IsVisible: true } settings)
             PositionDockedSettings(settings);
         else
@@ -298,7 +300,7 @@ internal partial class LauncherWindow : Window
         }));
     }
 
-    private bool SectionRefreshPaused => _draggingEntries || _groupGesture is not null ||
+    private bool SectionRefreshPaused => _pressedSearchResult is not null || _draggingEntries || _groupGesture is not null ||
         _openContextMenu is not null || _nameEditor is not null;
 
     internal void RefreshAppearance()
@@ -362,6 +364,11 @@ internal partial class LauncherWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
         {
             _searchRefreshQueued = false;
+            if (_pressedSearchResult is not null)
+            {
+                _sectionVisualsDirty = true;
+                return;
+            }
             ItemsScroll.ScrollToTop();
             ResizeOverview();
             Render();
@@ -370,7 +377,7 @@ internal partial class LauncherWindow : Window
 
     private void Render()
     {
-        if (_groupGesture is not null)
+        if (_groupGesture is not null || _pressedSearchResult is not null)
         {
             _sectionVisualsDirty = true;
             return;
@@ -682,8 +689,14 @@ internal partial class LauncherWindow : Window
             tile.ToolTip = icon is null ? description + "\n无法读取图标，快捷方式或目标可能已移动。" : description;
         };
         Point? origin = null;
-        tile.PreviewMouseLeftButtonDown += (_, e) => origin = e.GetPosition(tile);
-        tile.PreviewMouseLeftButtonUp += (_, _) => origin = null;
+        tile.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            origin = e.GetPosition(tile);
+            // Focusing the button can end IME composition and invalidate its own search result.
+            if (_firstResult is not null) _pressedSearchResult = tile;
+        };
+        tile.PreviewMouseLeftButtonUp += (_, _) => EndPress();
+        tile.LostMouseCapture += (_, _) => EndPress();
         tile.PreviewMouseMove += (_, e) =>
         {
             if (_nameEditor is not null || origin is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
@@ -717,6 +730,14 @@ internal partial class LauncherWindow : Window
         };
         TrackContextMenu(contextMenu);
         return tile;
+
+        void EndPress()
+        {
+            origin = null;
+            if (_pressedSearchResult != tile) return;
+            _pressedSearchResult = null;
+            QueueSectionRefresh();
+        }
 
         void AnimateIcon(double targetScale)
         {

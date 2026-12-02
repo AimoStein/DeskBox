@@ -153,6 +153,34 @@ internal static class LauncherSelfTest
             cleanupGroup.Entries.Any(entry => entry.Path == malformedLink), "");
 
         File.WriteAllText(launchTarget, "launcher target");
+        var originalLink = WriteLink("UU远程.lnk", "", shortcutFolder);
+        var copyDesktop = Directory.CreateDirectory(Path.Combine(shortcutFolder, "desktop")).FullName;
+        var desktopCopy = LaunchEntry.FromPath(Path.Combine(copyDesktop, "UU远程.lnk"));
+        File.Copy(originalLink.Path, desktopCopy.Path);
+        var profilePath = Path.Combine(Directory.CreateDirectory(Path.Combine(shortcutFolder, "profile")).FullName, "UU远程.lnk");
+        File.Copy(WriteLink("Profile.lnk", "--profile=work", shortcutFolder).Path, profilePath);
+        var copyGroup = new BoxConfig { IsVirtual = true, Title = "常用" };
+        var copyConfig = new AppConfig { Boxes = new() { copyGroup } };
+        VirtualGroups.Add(copyConfig, copyGroup, new[] { originalLink.Path, desktopCopy.Path, profilePath }
+            .Select(path => new GroupEntry { Path = path }));
+        var copies = new LauncherCatalog(new[] { desktopCopy }, new[] { desktopCopy });
+        var beforeRepair = copies.Sections(copyConfig);
+        check("开始面板-旧分组两份同目标快捷方式首屏只显示一次，同名不同参数仍显示",
+            beforeRepair[0].Items.Select(item => item.Path).ToHashSet().SetEquals(new[] { originalLink.Path, profilePath }) &&
+            beforeRepair[1].Items.Count == 0 && beforeRepair[2].Items.SequenceEqual(new[] { desktopCopy }), "");
+        copyConfig.RecordLauncherOpen(desktopCopy.Path);
+        copyConfig.LauncherDisplayNames[desktopCopy.Path] = "我的远程";
+        check("开始面板-合并已有分组引用并保留排序、名称、使用记录和两份原文件",
+            copies.MergeGroupShortcutCopies(copyConfig) && !copies.MergeGroupShortcutCopies(copyConfig) &&
+            copyGroup.ItemOrder.SequenceEqual(new[] { originalLink.Path, profilePath }) &&
+            copyGroup.Entries.Select(entry => entry.Path).SequenceEqual(copyGroup.ItemOrder) &&
+            copyConfig.LauncherOpenCounts[originalLink.Path] == 1 &&
+            copies.Sections(copyConfig)[0].Items.First().Name == "我的远程" &&
+            copies.Sections(copyConfig)[1].Items.Count == 0 && File.Exists(desktopCopy.Path) && File.Exists(originalLink.Path), "");
+        VirtualGroups.MoveToUngrouped(copyConfig, new[] { new GroupEntry { Path = originalLink.Path } });
+        check("开始面板-移出分组后桌面副本与原入口在未分组只显示一次",
+            copies.Sections(copyConfig)[1].Items.Select(item => item.Path).SequenceEqual(new[] { originalLink.Path }), "");
+
         var rewritten = WriteLink("Updated.lnk", "", shortcutFolder);
         var firstTemp = rewritten.Path + "~RF11fd7.TMP";
         var secondTemp = rewritten.Path + "~RFc4f4e.tmp";
@@ -490,6 +518,19 @@ internal static class LauncherSelfTest
                 searchBox.Width > 0 && searchBox.IsHitTestVisible && search.IsTabStop &&
                 Descendants(cards).OfType<Button>().Where(button => button.Tag is LaunchEntry)
                     .Select(button => (LaunchEntry)button.Tag).SequenceEqual(new[] { alpha }), "");
+
+            var resultTile = Descendants(cards).OfType<Button>().Single(button => button.Tag is LaunchEntry);
+            resultTile.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+            // Losing focus can clear the IME's uncommitted text between mouse down and mouse up.
+            search.Clear();
+            FlushLayout();
+            var keptPressedTile = cards.IsAncestorOf(resultTile);
+            resultTile.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+            FlushLayout();
+            check("开始面板-输入法结束组词时保留按下的搜索结果，松开后再刷新",
+                keptPressedTile && !cards.IsAncestorOf(resultTile) && cards.Children.Count == 2, "");
 
             var iconLoad = window.ApplyWindowsToolbarIconsAsync();
             var iconFrame = new DispatcherFrame();

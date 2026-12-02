@@ -12,6 +12,7 @@ internal sealed record ShortcutIdentity(string Key, string? UpgradeKey, bool Can
     internal string? Target { get; init; }
     internal string? Arguments { get; init; }
     internal string? AppId { get; init; }
+    internal string? LauncherKey { get; init; }
 
     private static readonly Regex VersionDirectory = new(
         @"(?<=\\)(?:APP-)?[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?=\\|$)",
@@ -59,8 +60,14 @@ internal sealed record ShortcutIdentity(string Key, string? UpgradeKey, bool Can
                 var upgradeKey = appId is null
                     ? VersionedKey(command, args.ToString(), workingDirectory)
                     : JsonSerializer.Serialize(new[] { "app", appId, args.ToString(), VersionDirectory.Replace(workingDirectory, "{VERSION}") });
+                // Equal target paths can still request different privileges or window states.
+                const uint runAsUser = 0x2000, advertised = 0x1000;
+                string? launcherKey = null;
+                if (link is IShellLinkDataList data && data.GetFlags(out var flags) == 0 &&
+                    (flags & advertised) == 0 && link.GetShowCmd(out var show) == 0 && command.Length != 0)
+                    launcherKey = JsonSerializer.Serialize(new { key, runAs = (flags & runAsUser) != 0, show });
                 return new(key, upgradeKey, launchable)
-                    { Target = command, Arguments = args.ToString(), AppId = appId };
+                    { Target = command, Arguments = args.ToString(), AppId = appId, LauncherKey = launcherKey };
             }
             finally { Marshal.ReleaseComObject(link); }
         }
@@ -72,9 +79,9 @@ internal sealed record ShortcutIdentity(string Key, string? UpgradeKey, bool Can
 
     private static ShortcutIdentity? ReadUrl(string path)
     {
-        return ReadInternetAddress(path) is { } uri
-            ? new(JsonSerializer.Serialize(new[] { "url", uri.AbsoluteUri }), null, true)
-            : null;
+        if (ReadInternetAddress(path) is not { } uri) return null;
+        var key = JsonSerializer.Serialize(new[] { "url", uri.AbsoluteUri });
+        return new(key, null, true) { LauncherKey = key };
     }
 
     internal static Uri? ReadInternetAddress(string path)
@@ -128,6 +135,17 @@ internal sealed record ShortcutIdentity(string Key, string? UpgradeKey, bool Can
     {
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public IntPtr Pointer;
+    }
+
+    [ComImport]
+    [Guid("45E2B4AE-B1C3-11D0-B92F-00A0C90312E1")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkDataList
+    {
+        [PreserveSig] int AddDataBlock(IntPtr block);
+        [PreserveSig] int CopyDataBlock(uint signature, out IntPtr block);
+        [PreserveSig] int RemoveDataBlock(uint signature);
+        [PreserveSig] int GetFlags(out uint flags);
     }
 
     [ComImport]

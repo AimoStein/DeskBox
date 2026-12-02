@@ -217,7 +217,8 @@ public partial class App
             if (_ownsConfig)
             {
                 var pruned = catalog.PruneMissingReferences(_config, _launcherCatalog);
-                if (restored || pruned) ScheduleSave();
+                var merged = catalog.MergeGroupShortcutCopies(_config);
+                if (restored || pruned || merged) ScheduleSave();
             }
             _launcherCatalog = catalog;
             RefreshLauncherWatchers();

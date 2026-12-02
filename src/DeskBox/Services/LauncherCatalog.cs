@@ -54,6 +54,21 @@ internal sealed record LaunchEntry(string Path, string Name)
 
 internal sealed record LauncherCatalog(IReadOnlyList<LaunchEntry> Desktop, IReadOnlyList<LaunchEntry> Installed)
 {
+    private readonly Dictionary<string, string?> _shortcutKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    private string? ShortcutKey(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !ShortcutIdentity.IsShortcut(path) || VirtualGroups.IsShell(path) ||
+            UnavailableShortcuts.ContainsKey(path))
+            return null;
+        if (!_shortcutKeys.TryGetValue(path, out var key))
+        {
+            key = File.Exists(path) && ShortcutIdentity.Read(path) is { CanLaunch: true } shortcut ? shortcut.LauncherKey : null;
+            _shortcutKeys[path] = key;
+        }
+        return key;
+    }
+
     internal IReadOnlyDictionary<string, LauncherShortcutState> UnavailableShortcuts { get; init; } =
         new Dictionary<string, LauncherShortcutState>(StringComparer.OrdinalIgnoreCase);
 
@@ -89,15 +104,19 @@ internal sealed record LauncherCatalog(IReadOnlyList<LaunchEntry> Desktop, IRead
                 new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true,
                     AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint }))
             .Where(LaunchEntry.IsShortcutFile).Select(path => LaunchEntry.FromPath(path)).ToList();
-        var unavailable = FindUnavailableShortcuts(desktop.Concat(installed).Select(item => item.Path)
-            .Concat(references).Concat(references.Select(LaunchEntry.LinkRewriteSource).OfType<string>())
-            .Concat(legacyFolders.SelectMany(ReadLegacyBox).Select(item => item.Path)));
+        var frontPagePaths = desktop.Select(item => item.Path).Concat(references)
+            .Concat(legacyFolders.SelectMany(ReadLegacyBox).Select(item => item.Path))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var unavailable = FindUnavailableShortcuts(frontPagePaths.Concat(installed.Select(item => item.Path))
+            .Concat(references.Select(LaunchEntry.LinkRewriteSource).OfType<string>()));
         var shortcutNames = installed.Where(item => !unavailable.ContainsKey(item.Path))
             .Select(item => item.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
         installed.AddRange(ReadAppsFolder().Where(item => !shortcutNames.Contains(item.Name)));
-        return new LauncherCatalog(desktop.DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray(),
+        var catalog = new LauncherCatalog(desktop.DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray(),
             installed.DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray())
             { UnavailableShortcuts = unavailable };
+        foreach (var path in frontPagePaths) catalog.ShortcutKey(path);
+        return catalog;
     }
 
     internal static IReadOnlyDictionary<string, LauncherShortcutState> FindUnavailableShortcuts(IEnumerable<string> paths)
@@ -321,6 +340,7 @@ internal sealed record LauncherCatalog(IReadOnlyList<LaunchEntry> Desktop, IRead
     {
         var sections = new List<LaunchSection>();
         var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var groupedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var box in config.Boxes)
         {
             var entries = box.IsVirtual
@@ -328,14 +348,16 @@ internal sealed record LauncherCatalog(IReadOnlyList<LaunchEntry> Desktop, IRead
                     .Select(entry => LaunchEntry.FromPath(entry.Path, entry.DisplayName)).ToList()
                 : ReadLegacyBox(LegacyBoxFolder(box, config));
             assigned.UnionWith(entries.Select(entry => entry.Path));
-            sections.Add(new LaunchSection(box, box.Title, SortEntries(entries)));
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            sections.Add(new LaunchSection(box, box.Title, SortEntries(DistinctShortcuts(entries, keys))));
+            groupedKeys.UnionWith(keys);
         }
-        var ungrouped = Desktop.Concat(config.LauncherUngroupedEntries
-                .Where(entry => !string.IsNullOrWhiteSpace(entry.Path))
-                .Select(entry => LaunchEntry.FromPath(entry.Path, entry.DisplayName)))
+        var ungrouped = config.LauncherUngroupedEntries
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Path))
+            .Select(entry => LaunchEntry.FromPath(entry.Path, entry.DisplayName)).Concat(Desktop)
             .Where(item => !assigned.Contains(item.Path))
             .DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase);
-        sections.Add(new LaunchSection(null, "未分组", SortEntries(ungrouped)));
+        sections.Add(new LaunchSection(null, "未分组", SortEntries(DistinctShortcuts(ungrouped, groupedKeys))));
         sections.Add(new LaunchSection(null, "所有应用", SortEntries(Installed)));
         return sections;
 
@@ -343,6 +365,35 @@ internal sealed record LauncherCatalog(IReadOnlyList<LaunchEntry> Desktop, IRead
             OrderByUsage(items.Where(item => LaunchEntry.LinkRewriteSource(item.Path) is null &&
                     !UnavailableShortcuts.ContainsKey(item.Path))
                 .Select(item => WithDisplayName(item, config)), config).ToArray();
+    }
+
+    private IEnumerable<LaunchEntry> DistinctShortcuts(IEnumerable<LaunchEntry> items, HashSet<string> seen) =>
+        items.Where(item => ShortcutKey(item.Path) is not { } key || seen.Add(key));
+
+    internal bool MergeGroupShortcutCopies(AppConfig config)
+    {
+        var changed = false;
+        foreach (var box in config.Boxes.Where(box => box.IsVirtual))
+        {
+            var originals = new Dictionary<string, GroupEntry>(StringComparer.Ordinal);
+            foreach (var entry in box.Entries.ToArray())
+            {
+                if (ShortcutKey(entry.Path) is not { } key || originals.TryAdd(key, entry)) continue;
+                var original = originals[key];
+                box.Entries.Remove(entry);
+                if (!SamePath(original.Path, entry.Path))
+                {
+                    box.ItemOrder.RemoveAll(path => SamePath(path, entry.Path));
+                    if (config.LauncherDisplayNames.TryGetValue(entry.Path, out var name))
+                        config.LauncherDisplayNames.TryAdd(original.Path, name);
+                    if (config.LauncherOpenCounts.TryGetValue(entry.Path, out var count))
+                        config.LauncherOpenCounts[original.Path] = Math.Max(config.LauncherOpenCounts.GetValueOrDefault(original.Path), count);
+                }
+                if (string.IsNullOrWhiteSpace(original.DisplayName)) original.DisplayName = entry.DisplayName;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     internal static string LegacyBoxFolder(BoxConfig box, AppConfig config) => string.IsNullOrWhiteSpace(box.Folder)
