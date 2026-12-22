@@ -24,6 +24,9 @@ internal static class LauncherSelfTest
                 !Press(win) && !Press(key, modified: true) && !Release(key) && !Release(win)), "");
         check("开始面板-支持右 Win 单键且预按 Shift 不触发",
             !Press(rightWin, modified: true) && !Release(rightWin) && !Press(rightWin) && Release(rightWin), "");
+        check("开始面板-全屏中松开先前按住的移动键不取消单按 Win",
+            !Press(0x57) && !Press(win) && !Release(0x57) && Release(win) &&
+            !Press(rightWin) && !Press(0x57) && !Release(0x57) && !Release(rightWin), "");
 
         var blender = LaunchEntry.FromPath(Path.Combine(sandbox, "Blender 5.3.lnk"));
         var spacedName = LaunchEntry.FromPath(Path.Combine(sandbox, "b-l"));
@@ -42,6 +45,18 @@ internal static class LauncherSelfTest
             Search("v's'c").SequenceEqual(new[] { editor }) &&
             Search("ender").SequenceEqual(new[] { blender }) &&
             Search("C++").SequenceEqual(new[] { cpp }) && Search("'").Length == 0, "");
+        check("开始面板-系统索引使用真实文件路径并排除非本地链接",
+            WindowsSearch.LocalPath("file:C:/Program Files/工具 #1.txt") == @"C:\Program Files\工具 #1.txt" &&
+            WindowsSearch.LocalPath("file:///D:/A%20B/项目.pdf") == @"D:\A B\项目.pdf" &&
+            WindowsSearch.LocalPath("https://example.com") is null &&
+            WindowsSearch.LocalPath("file://server/share/file") is null, "");
+        check("开始面板-搜索词中的引号和索引通配符按字面量处理",
+            WindowsSearch.NameCondition("O'Brien_[1]%") == "System.FileName LIKE '%O''Brien[_][[]1][%]%'" &&
+            WindowsSearch.NameCondition("ab") == "CONTAINS(System.FileName, '\"ab*\"')", "");
+        check("开始面板-系统设置支持常用名称和别名",
+            WindowsSearch.FindSettings("蓝牙").FirstOrDefault()?.Path == "ms-settings:bluetooth" &&
+            WindowsSearch.FindSettings("分辨率").FirstOrDefault()?.Path == "ms-settings:display" &&
+            WindowsSearch.FindSettings("音量").FirstOrDefault()?.Path == "ms-settings:sound", "");
 
         var personal = LaunchEntry.FromPath(Path.Combine(sandbox, "desktop", "编辑器.lnk"));
         var shared = LaunchEntry.FromPath(Path.Combine(sandbox, "public", "编辑器.lnk"));
@@ -378,6 +393,11 @@ internal static class LauncherSelfTest
             shortWindow.Width <= shortSpace.Width && shortWindow.Height == shortSpace.Height, "");
 
         var screen = new System.Drawing.Rectangle(-1920, 0, 1920, 1080);
+        check("开始面板-识别副屏全屏和无边框窗口，排除普通最大化和其他屏幕",
+            DesktopTaskbar.CoversScreen(screen, screen) &&
+            DesktopTaskbar.CoversScreen(new(-1920, 1, 1920, 1078), screen) &&
+            !DesktopTaskbar.CoversScreen(new(-1920, 0, 1920, 1032), screen) &&
+            !DesktopTaskbar.CoversScreen(new(0, 0, 1920, 1080), screen), "");
         check("开始面板-按任务栏所在边定位并保留 DPI 缩放间距",
             LauncherWindow.NearTaskbar(screen, new(-1920, 0, 1920, 1032), 800, 600, 1.25) == new System.Drawing.Point(-1360, 422) &&
             LauncherWindow.NearTaskbar(screen, new(-1920, 48, 1920, 1032), 800, 600, 1) == new System.Drawing.Point(-1360, 56) &&
@@ -532,6 +552,15 @@ internal static class LauncherSelfTest
             check("开始面板-输入法结束组词时保留按下的搜索结果，松开后再刷新",
                 keptPressedTile && !cards.IsAncestorOf(resultTile) && cards.Children.Count == 2, "");
 
+            search.Text = "蓝牙";
+            FlushLayout();
+            var settingsTile = Descendants(cards).OfType<Button>()
+                .FirstOrDefault(button => button.Tag is LaunchEntry { Path: "ms-settings:bluetooth" });
+            check("开始面板-系统设置在简桌内显示且没有文件操作菜单",
+                settingsTile is { ContextMenu: null } && Descendants(settingsTile).OfType<Image>().Any(i => i.Source != null), "");
+            search.Clear();
+            FlushLayout();
+
             var iconLoad = window.ApplyWindowsToolbarIconsAsync();
             var iconFrame = new DispatcherFrame();
             var iconDeadline = DateTime.UtcNow.AddSeconds(8);
@@ -547,7 +576,8 @@ internal static class LauncherSelfTest
                     { Drawing: System.Windows.Media.GeometryDrawing { Pen: not null } } && HasRenderedImage(button)) &&
                 toolbarButtons.Skip(3).Take(3).All(button => button.Content is System.Windows.Media.Imaging.BitmapSource && HasRenderedImage(button)) &&
                 toolbarButtons.TakeLast(4).All(button => button.Content is System.Windows.Media.DrawingImage
-                    { Drawing: System.Windows.Media.GeometryDrawing { Pen: null } } && HasRenderedImage(button)), "");
+                    { Drawing: System.Windows.Media.GeometryDrawing { Pen: null } } && HasRenderedImage(button)),
+                iconLoad.Exception?.GetBaseException().ToString() ?? "");
 
             static bool HasRenderedImage(Button button) => Descendants(button).OfType<Image>()
                 .Any(image => image.Source == button.Content && image.Width == 20 && image.Height == 20 &&

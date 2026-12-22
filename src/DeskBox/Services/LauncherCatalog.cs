@@ -8,6 +8,7 @@ namespace DeskBox.Services;
 internal sealed record LaunchEntry(string Path, string Name)
 {
     internal string OriginalName { get; init; } = Name;
+    internal bool IsSettingsPage => Path.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
 
     internal static LaunchEntry FromPath(string path, string? label = null) =>
         new(path, string.IsNullOrWhiteSpace(label) ? NameOf(path) : label);

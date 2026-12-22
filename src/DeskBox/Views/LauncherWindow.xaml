@@ -239,12 +239,12 @@
                             Background="#34000000" BorderBrush="#2ADAE6F9" BorderThickness="1" CornerRadius="8"
                             VerticalAlignment="Center" ClipToBounds="True">
                         <Grid Margin="10,0">
-                            <TextBlock x:Name="SearchHint" Text="搜索应用、快捷方式或文件"
+                            <TextBlock x:Name="SearchHint" Text="搜索应用、设置和文件"
                                        TextTrimming="CharacterEllipsis" Foreground="#AFBBC9" FontSize="13"
                                        VerticalAlignment="Center" IsHitTestVisible="False" />
                             <TextBox x:Name="Search" IsTabStop="False" Background="Transparent" BorderThickness="0" Padding="0"
                                      CaretBrush="#ECF4FA" Foreground="#FFF1F4F7" FontSize="13" VerticalContentAlignment="Center"
-                                     AutomationProperties.Name="搜索应用、快捷方式或文件" />
+                                     AutomationProperties.Name="搜索应用、设置和文件" />
                         </Grid>
                     </Border>
                     <Button x:Name="AddGroup" Content="{StaticResource AddGroupIcon}" ToolTip="新建分组" />

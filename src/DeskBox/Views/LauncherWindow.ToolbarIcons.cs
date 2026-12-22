@@ -103,7 +103,11 @@ internal partial class LauncherWindow
         if (right < left) return null;
         var bounds = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
         if (bounds.Width == width && bounds.Height == height) return icon;
-        var cropped = new CroppedBitmap(icon, bounds);
+        // CroppedBitmap 冻结时会回访缓存线程的 PNG 解码器，直接用独立像素生成裁剪结果。
+        var croppedStride = bounds.Width * 4;
+        source.CopyPixels(bounds, pixels, croppedStride, 0);
+        var cropped = BitmapSource.Create(bounds.Width, bounds.Height, source.DpiX, source.DpiY,
+            source.Format, null, pixels, croppedStride);
         cropped.Freeze();
         return cropped;
     }

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
+using DeskBox.Interop;
 
 namespace DeskBox.Services;
 
@@ -10,12 +11,15 @@ internal sealed class WindowsKeyLauncher : IDisposable
     private const uint ExtendedKey = 0x01, KeyUp = 0x02;
     private static readonly UIntPtr ReplayTag = new(0x44425857);
     private readonly Dispatcher _dispatcher;
-    private readonly Action _toggle;
+    private readonly Action<IntPtr> _toggle;
     private readonly KeyboardProc _callback;
+    private Dispatcher? _hookDispatcher;
+    private volatile bool _disposed;
+    private int _inputVersion;
     private IntPtr _hook;
     private int _candidate;
 
-    internal WindowsKeyLauncher(Dispatcher dispatcher, Action toggle)
+    internal WindowsKeyLauncher(Dispatcher dispatcher, Action<IntPtr> toggle)
     {
         _dispatcher = dispatcher;
         _toggle = toggle;
@@ -24,40 +28,97 @@ internal sealed class WindowsKeyLauncher : IDisposable
 
     internal bool Start()
     {
-        if (_hook != IntPtr.Zero) return true;
-        _hook = SetWindowsHookEx(13, _callback, Interop.NativeMethods.GetModuleHandle(null), 0);
-        if (_hook == IntPtr.Zero)
-            Log.Warn("无法监听 Win 键: " + Marshal.GetLastWin32Error());
-        return _hook != IntPtr.Zero;
+        if (_disposed) return false;
+        if (_hookDispatcher is not null) return true;
+
+        // 低级钩子在安装线程上收消息。界面加载图标或切换全屏时不能阻塞它，否则系统会移除钩子。
+        var ready = new TaskCompletionSource<Dispatcher?>();
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            _hook = SetWindowsHookEx(13, _callback, NativeMethods.GetModuleHandle(null), 0);
+            if (_hook == IntPtr.Zero)
+            {
+                var error = Marshal.GetLastWin32Error();
+                ready.SetResult(null);
+                Log.Warn("无法监听 Win 键: " + error);
+                return;
+            }
+            ready.SetResult(dispatcher);
+            try { Dispatcher.Run(); }
+            finally { UnhookWindowsHookEx(_hook); }
+        }) { IsBackground = true, Name = "DeskBox Win key" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        _hookDispatcher = ready.Task.GetAwaiter().GetResult();
+        return _hookDispatcher is not null;
     }
 
     private IntPtr OnKey(int code, IntPtr message, IntPtr data)
     {
-        if (code >= 0)
+        if (code >= 0 && !_disposed)
         {
             var key = Marshal.PtrToStructure<KeyEvent>(data);
             var msg = (int)message;
             if (key.Extra != ReplayTag && msg is 0x100 or 0x101 or 0x104 or 0x105)
             {
                 var down = msg is 0x100 or 0x104;
+                if (down) Interlocked.Increment(ref _inputVersion);
                 var vk = (int)key.VirtualKey;
                 var winDown = down && vk is LeftWin or RightWin;
-                if (Observe(ref _candidate, vk, down, winDown && Down(vk), winDown && AnyModifierDown()) &&
-                    ReplayRelease((ushort)vk))
+                if (Observe(ref _candidate, vk, down, winDown && Down(vk), winDown && AnyModifierDown()))
                 {
-                    _dispatcher.BeginInvoke(_toggle, DispatcherPriority.Input);
-                    return new IntPtr(1);
+                    var source = NativeMethods.GetForegroundWindow();
+                    var replayed = ReplayRelease((ushort)vk);
+                    var version = Volatile.Read(ref _inputVersion);
+                    _dispatcher.BeginInvoke(() => DispatchTap(source, replayed, version), DispatcherPriority.Input);
+                    // 发送失败时必须让物理抬键通过，否则系统会一直认为 Win 按着。
+                    if (replayed) return new IntPtr(1);
                 }
             }
         }
         return CallNextHookEx(_hook, code, message, data);
     }
 
+    private async void DispatchTap(IntPtr source, bool replayed, int version)
+    {
+        if (!replayed)
+        {
+            // 高权限前台可能拒绝 SendInput。等待原生开始菜单取得前台，再由面板接手。
+            // 如果用户已经切换应用或按了别的键，取消这次补救。
+            for (var i = 0; i < 12; i++)
+            {
+                await Task.Delay(30);
+                if (_disposed || version != Volatile.Read(ref _inputVersion)) return;
+                var current = NativeMethods.GetForegroundWindow();
+                if (current == IntPtr.Zero || current == source) continue;
+                if (!IsStartMenu(current)) return;
+                break;
+            }
+        }
+        if (!_disposed) _toggle(source);
+    }
+
+    private static bool IsStartMenu(IntPtr window)
+    {
+        NativeMethods.GetWindowThreadProcessId(window, out var pid);
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return process.ProcessName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     internal static bool Observe(ref int candidate, int key, bool down, bool repeated, bool modified)
     {
         if (key is not (LeftWin or RightWin))
         {
-            candidate = 0;
+            // 全屏应用中常在按 Win 后才松开之前按住的移动键，这不是 Win 组合键。
+            if (down) candidate = 0;
             return false;
         }
         if (down)
@@ -77,17 +138,17 @@ internal sealed class WindowsKeyLauncher : IDisposable
 
     private static bool ReplayRelease(ushort vk)
     {
-        // Windows sees a reserved dummy event before the matching key-up, so it
-        // releases the real modifier without treating the sequence as Start.
-        var events = new[] { Input.Release(0xFF, KeyUp), Input.Release(vk, KeyUp | ExtendedKey) };
+        // 完整发送未分配虚拟键的按下和松开，确保系统先看到组合键，再释放真实的 Win。
+        const ushort mask = 0xE8;
+        var events = new[] { Input.Key(mask, 0), Input.Key(mask, KeyUp), Input.Key(vk, KeyUp | ExtendedKey) };
         return SendInput((uint)events.Length, events, Marshal.SizeOf<Input>()) == events.Length;
     }
 
     public void Dispose()
     {
-        if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
-        _candidate = 0;
+        if (_disposed) return;
+        _disposed = true;
+        _hookDispatcher?.BeginInvokeShutdown(DispatcherPriority.Send);
     }
 
     private delegate IntPtr KeyboardProc(int code, IntPtr message, IntPtr data);
@@ -105,7 +166,7 @@ internal sealed class WindowsKeyLauncher : IDisposable
         public uint Type;
         public InputData Data;
 
-        public static Input Release(ushort key, uint flags) => new()
+        public static Input Key(ushort key, uint flags) => new()
         {
             Type = 1,
             Data = new InputData { Keyboard = new KeyboardInput { Key = key, Flags = flags, Extra = ReplayTag } },

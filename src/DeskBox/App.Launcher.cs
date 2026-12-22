@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using DeskBox.Interop;
 using DeskBox.Services;
@@ -25,6 +26,10 @@ public partial class App
     {
         _iconLayer?.Suppress();
         _launcher = new LauncherWindow(_config);
+        _launcher.IsVisibleChanged += (_, _) =>
+        {
+            if (!_launcher.IsVisible) _taskbar?.RestoreFullscreen(new WindowInteropHelper(_launcher).Handle);
+        };
         _launcher.ConfigChanged += LauncherConfigChanged;
         _launcher.UsageChanged += () =>
         {
@@ -72,6 +77,7 @@ public partial class App
         var suppressed = false;
         void RefreshDesktop()
         {
+            if (_launcher is { IsVisible: false }) _taskbar?.RestoreFullscreen();
             if (_iconLayer?.Suppress() == true && !suppressed)
             {
                 suppressed = true;
@@ -122,13 +128,28 @@ public partial class App
         _launcher.Open();
     }
 
-    private void ToggleLauncher() => ToggleLauncher(null);
-
-    private void ToggleLauncher(POINT? point)
+    private async void ToggleLauncher(POINT? point, IntPtr source = default)
     {
         if (_exiting || _launcher is null) return;
-        if (_launcher.IsVisible && _launcher.IsSessionActive) _launcher.Hide();
-        else _launcher.Open(point);
+        if (_launcher.IsVisible && _launcher.IsSessionActive)
+        {
+            _launcher.Hide();
+            return;
+        }
+
+        _launcher.Open(point, source);
+        if (!DesktopTaskbar.IsFullscreen(source)) return;
+
+        var handle = new WindowInteropHelper(_launcher).Handle;
+        // 全屏切换时 WPF 的 IsActive 可能早于系统前台变化。只在原窗口仍占前台时重试。
+        if (NativeMethods.GetForegroundWindow() == source)
+        {
+            await Task.Delay(80);
+            if (_exiting || !_launcher.IsVisible) return;
+            if (NativeMethods.GetForegroundWindow() == source) NativeMethods.SetForegroundWindow(handle);
+        }
+        if (!_launcherTaskbarHidden && NativeMethods.GetForegroundWindow() == handle)
+            (_taskbar ??= new DesktopTaskbar()).ShowForLauncher(source);
     }
 
     private void ToggleLauncherTaskbar()
@@ -155,7 +176,7 @@ public partial class App
         if (_config.LauncherInterceptWinKey)
         {
             if (_winKey is not null) return;
-            var hook = new WindowsKeyLauncher(Dispatcher, ToggleLauncher);
+            var hook = new WindowsKeyLauncher(Dispatcher, source => ToggleLauncher(null, source));
             if (hook.Start()) _winKey = hook;
             else hook.Dispose();
         }

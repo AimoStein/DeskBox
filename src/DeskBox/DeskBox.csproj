@@ -18,7 +18,7 @@
     <AssemblyTitle>DeskBox</AssemblyTitle>
     <Product>DeskBox</Product>
     <Company>DeskBox</Company>
-    <Copyright>Copyright (c) 2026 Aimo (MIT License)</Copyright>
+    <Copyright>Copyright (c) 2026 Aimo (MITNC-1.0)</Copyright>
     <Description>Desktop organizer: partition boxes, one-click tidy up, icon hiding, optional online updates.</Description>
     <Version>1.6.0</Version>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
@@ -30,6 +30,8 @@
     <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
     <PackageReference Include="Vortice.Direct3D9" Version="3.6.2" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.6.2" />
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="LICENSE" />
+    <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.md" LogicalName="THIRD-PARTY-NOTICES.md" />
     <EmbeddedResource Include="Rendering\LiquidGlass.hlsl" />
     <EmbeddedResource Include="Rendering\LauncherColor.hlsl" />
     <EmbeddedResource Include="Services\InstallUpdate.ps1" />

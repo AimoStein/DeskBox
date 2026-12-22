@@ -41,6 +41,9 @@ internal partial class LauncherWindow : Window
     private Button? _pressedSearchResult;
     private (string Before, string Preview)? _searchComposition;
     private bool _searchRefreshQueued;
+    private string _indexQuery = "";
+    private CancellationTokenSource? _indexRequest;
+    private LaunchEntry[]? _indexResults;
     private bool _interacting;
     private bool _draggingEntries;
     private bool _sectionVisualsDirty;
@@ -121,6 +124,7 @@ internal partial class LauncherWindow : Window
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) return;
+            UpdateIndexQuery("");
             _pressedSearchResult = null;
             _groupGesture?.CancelDrag();
             CancelPowerSwipe();
@@ -133,7 +137,7 @@ internal partial class LauncherWindow : Window
         ApplyBackgroundColor();
     }
 
-    internal void Open(POINT? anchor = null)
+    internal void Open(POINT? anchor = null, IntPtr source = default)
     {
         if (IsVisible && Search.IsKeyboardFocusWithin) Keyboard.Focus(PanelRoot);
         ResetSearch();
@@ -144,7 +148,7 @@ internal partial class LauncherWindow : Window
             Search.Focus();
             return;
         }
-        var foreground = NativeMethods.GetForegroundWindow();
+        var foreground = NativeMethods.IsWindow(source) ? source : NativeMethods.GetForegroundWindow();
         if (anchor is null && foreground != IntPtr.Zero)
             PositionNearTaskbar(WinForms.Screen.FromHandle(foreground), MonitorScale(foreground));
         else
@@ -156,6 +160,7 @@ internal partial class LauncherWindow : Window
         }
         Topmost = true;
         Show();
+        if (source != IntPtr.Zero) NativeMethods.RaiseToTop(new WindowInteropHelper(this).Handle);
         Activate();
         Search.Focus();
     }
@@ -375,6 +380,35 @@ internal partial class LauncherWindow : Window
         }));
     }
 
+    private async void UpdateIndexQuery(string query)
+    {
+        if (_indexQuery == query) return;
+        _indexQuery = query;
+        _indexRequest?.Cancel();
+        _indexRequest = null;
+        _indexResults = null;
+        if (query.Length == 0) return;
+
+        using var request = new CancellationTokenSource();
+        _indexRequest = request;
+        try
+        {
+            await Task.Delay(160, request.Token);
+            var results = await WindowsSearch.FindFilesAsync(query, request.Token);
+            if (request.IsCancellationRequested) return;
+            _indexResults = results;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
+        catch (Exception ex) { Log.Warn("Windows Search 查询失败: " + ex.GetType().Name); }
+        finally
+        {
+            if (_indexRequest == request) _indexRequest = null;
+        }
+        if (request.IsCancellationRequested || !IsVisible || SearchText.Trim() != query) return;
+        _sectionVisualsDirty = true;
+        QueueSectionRefresh();
+    }
+
     private void Render()
     {
         if (_groupGesture is not null || _pressedSearchResult is not null)
@@ -388,6 +422,7 @@ internal partial class LauncherWindow : Window
 
         var text = SearchText;
         var query = text.Trim();
+        if (IsVisible) UpdateIndexQuery(query);
         SearchHint.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Cards.Width = viewport.Width;
         Cards.Children.Clear();
@@ -400,11 +435,24 @@ internal partial class LauncherWindow : Window
             return;
         }
 
-        var matches = LauncherCatalog.Search(_sections.SelectMany(section => section.Items), query, _config);
-        _firstResult = matches.FirstOrDefault();
-        var search = new LaunchSection(null, "搜索结果", matches);
         var layout = new LauncherGridLayout(_config.LauncherIconSize, _config.LauncherLayerGap);
-        Cards.Children.Add(BuildCard(search, layout, viewport.Width, emptyMessage: "没有匹配的项目"));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddResults("应用和桌面项目", LauncherCatalog.Search(_sections.SelectMany(section => section.Items), query, _config));
+        AddResults("系统设置", WindowsSearch.FindSettings(query));
+        AddResults("文件和文件夹", _indexResults ?? []);
+        if (_indexRequest is not null) Cards.Children.Add(Subtitle("正在搜索本机文件…"));
+        else if (IsVisible && _indexResults is null) Cards.Children.Add(Subtitle("Windows 搜索索引不可用，仅显示应用、桌面项目和设置"));
+        else if (_firstResult is null) Cards.Children.Add(Subtitle("没有匹配的项目"));
+
+        void AddResults(string heading, IEnumerable<LaunchEntry> entries)
+        {
+            var items = entries.Where(entry => seen.Add(entry.Path)).ToArray();
+            if (items.Length == 0) return;
+            _firstResult ??= items[0];
+            var card = BuildCard(new LaunchSection(null, heading, items), layout, viewport.Width);
+            if (Cards.Children.Count > 0) card.Margin = new Thickness(0, layout.Gap, 0, 0);
+            Cards.Children.Add(card);
+        }
     }
 
     private void RenderGroups(Size viewport)
@@ -658,7 +706,8 @@ internal partial class LauncherWindow : Window
         {
             Width = size, Height = size,
             Margin = new Thickness(0, LauncherGridLayout.HoverInset, 0, LauncherGridLayout.HoverInset),
-            Source = IconCache.TryGetFast(item.Path, size) ?? IconCache.Placeholder(size),
+            Source = item.IsSettingsPage ? WindowsSettingsButton.Content as ImageSource :
+                IconCache.TryGetFast(item.Path, size) ?? IconCache.Placeholder(size),
             RenderTransform = scale, RenderTransformOrigin = new Point(0.5, 0.5),
         };
         var stack = new StackPanel();
@@ -677,17 +726,11 @@ internal partial class LauncherWindow : Window
         tile.Width = layout.TileWidth;
         tile.Height = layout.TileHeight;
         tile.Padding = new Thickness(2, 2, 2, 1);
-        var description = item.Name + "\n" + item.Path;
+        var description = item.IsSettingsPage ? "Windows 设置 · " + item.Name : item.Name + "\n" + item.Path;
         tile.ToolTip = description;
         ToolTipService.SetShowDuration(tile, 1000);
         System.Windows.Automation.AutomationProperties.SetName(tile, item.Name);
         tile.Click += (_, _) => Launch(item);
-        tile.Loaded += async (_, _) =>
-        {
-            var icon = await IconCache.GetAsync(item.Path, size);
-            image.Source = icon ?? IconCache.Unavailable(size);
-            tile.ToolTip = icon is null ? description + "\n无法读取图标，快捷方式或目标可能已移动。" : description;
-        };
         Point? origin = null;
         tile.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -697,6 +740,13 @@ internal partial class LauncherWindow : Window
         };
         tile.PreviewMouseLeftButtonUp += (_, _) => EndPress();
         tile.LostMouseCapture += (_, _) => EndPress();
+        if (item.IsSettingsPage) return tile;
+        tile.Loaded += async (_, _) =>
+        {
+            var icon = await IconCache.GetAsync(item.Path, size);
+            image.Source = icon ?? IconCache.Unavailable(size);
+            tile.ToolTip = icon is null ? description + "\n无法读取图标，快捷方式或目标可能已移动。" : description;
+        };
         tile.PreviewMouseMove += (_, e) =>
         {
             if (_nameEditor is not null || origin is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
@@ -796,7 +846,7 @@ internal partial class LauncherWindow : Window
 
     private void BeginRename(Button tile, LaunchEntry item)
     {
-        if (_nameEditor is not null || tile.Content is not StackPanel stack || stack.Children[1] is not TextBlock label) return;
+        if (item.IsSettingsPage || _nameEditor is not null || tile.Content is not StackPanel stack || stack.Children[1] is not TextBlock label) return;
         var editor = new TextBox
         {
             Text = item.Name, Width = tile.Width - 6, Height = 28, Margin = label.Margin,
@@ -1117,8 +1167,9 @@ internal partial class LauncherWindow : Window
 
     private void Launch(LaunchEntry item)
     {
+        var searchOnly = item.IsSettingsPage || _indexResults?.Any(entry => ReferenceEquals(entry, item)) == true;
         Hide();
-        if (!FsUtil.TryOpen(item.Path)) return;
+        if (!FsUtil.TryOpen(item.Path) || searchOnly) return;
         _config.RecordLauncherOpen(item.Path);
         UsageChanged?.Invoke();
     }
