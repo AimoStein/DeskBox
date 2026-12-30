@@ -46,15 +46,29 @@ public sealed class DesktopShell
     public bool ToggleIcons()
     {
         var defView = NativeMethods.FindDesktopDefView();
-        if (defView == IntPtr.Zero)
+        if (defView == IntPtr.Zero || NativeMethods.ClassNameOf(defView) != "SHELLDLL_DefView" ||
+            NativeMethods.ClassNameOf(NativeMethods.GetAncestor(defView, NativeMethods.GA_ROOT)) is not ("Progman" or "WorkerW"))
         {
             Log.Warn("未找到桌面图标视图，无法切换图标显示。");
             return false;
         }
 
-        NativeMethods.SendMessage(defView, NativeMethods.WM_COMMAND, NativeMethods.CMD_TOGGLE_DESKTOP_ICONS, IntPtr.Zero);
-        Thread.Sleep(80);
-        return true;
+        var visible = IconsVisible;
+        if (NativeMethods.SendMessageTimeout(defView, NativeMethods.WM_COMMAND, NativeMethods.CMD_TOGGLE_DESKTOP_ICONS,
+                IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 1000, out _) == IntPtr.Zero)
+        {
+            Log.Warn("Explorer 未响应桌面图标显隐命令。");
+            return false;
+        }
+
+        // 给 Explorer 留出同步设置的时间，不重复发送可能反转结果的切换命令。
+        for (var retry = 0; retry <= 20; retry++)
+        {
+            if (IconsVisible != visible) return true;
+            if (retry < 20) Thread.Sleep(25);
+        }
+        Log.Warn("Explorer 未更改桌面图标显隐设置。");
+        return false;
     }
 
     public bool SetIconsVisible(bool visible)

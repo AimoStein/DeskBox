@@ -26,7 +26,7 @@ public sealed class TrayService : IDisposable
         _menu.Items.Add(new WinForms.ToolStripSeparator());
         ItemOrganize = Add("按类型分组桌面项目", "organize");
         ItemUndo = Add("撤销上次整理", "undo");
-        ItemToggleIcons = launcherMode ? Add("隐藏任务栏", "toggletaskbar") : Add("显示 / 隐藏桌面图标", "toggleicons");
+        ItemToggleIcons = Add("显示 / 隐藏桌面图标", "toggleicons");
         ItemBoxRoot = Add("打开分组配置文件夹", "openroot");
         _menu.Items.Add(new WinForms.ToolStripSeparator());
         Add("设置", "settings");
@@ -40,7 +40,7 @@ public sealed class TrayService : IDisposable
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = TrayIconFactory.Create(),
-            Text = "DeskBox · 桌面整理",
+            Text = launcherMode ? "简桌 · 启动面板" : "DeskBox · 桌面整理",
             Visible = true,
             ContextMenuStrip = _menu,
         };

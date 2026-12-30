@@ -1,37 +1,25 @@
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using DeskBox.Interop;
+using WinForms = System.Windows.Forms;
 
 namespace DeskBox.Services;
 
-/// <summary>监听桌面空白处双击（全局低级鼠标钩子 + UI Automation 命中检测）。</summary>
+/// <summary>只观察 Explorer 桌面上的双击，所有鼠标消息都继续交给系统。</summary>
 public sealed class DesktopMouseWatcher : IDisposable
 {
-    private const int DoubleClickMilliseconds = 420;
-    private const int DoubleClickTolerance = 5;
+    internal readonly record struct Click(IntPtr Window, POINT Point, uint Time);
 
     private readonly NativeMethods.LowLevelMouseProc _callback;
-    private readonly bool _iconsSuppressed;
-    private readonly TaskbarStartButtons _startButtons = new();
-    private IntPtr _hook = IntPtr.Zero;
-    private IntPtr _pressedStartButton;
-    private uint _lastClickTime;
-    private POINT _lastClickPoint;
+    private IntPtr _hook;
+    private Click _previous;
+    private bool _checking;
 
-    public DesktopMouseWatcher(bool iconsSuppressed = false)
-    {
-        _iconsSuppressed = iconsSuppressed;
-        _callback = HookProc;
-    }
+    public DesktopMouseWatcher() => _callback = HookProc;
 
     public event EventHandler? EmptyDesktopDoubleClicked;
-    internal event Action<POINT>? TaskbarStartClicked;
 
     public bool Enabled { get; set; } = true;
-    internal bool RedirectTaskbarStart { get; set; }
-
-    internal Task RefreshStartButtonsAsync() =>
-        RedirectTaskbarStart ? _startButtons.RefreshAsync() : Task.CompletedTask;
 
     public void Start()
     {
@@ -48,7 +36,7 @@ public sealed class DesktopMouseWatcher : IDisposable
 
         if (_hook == IntPtr.Zero)
         {
-            Log.Warn("安装鼠标钩子失败，桌面双击和开始按钮接管将不可用。");
+            Log.Warn("安装鼠标钩子失败，桌面双击将不可用。");
         }
     }
 
@@ -56,51 +44,19 @@ public sealed class DesktopMouseWatcher : IDisposable
     {
         try
         {
-            if (nCode >= 0 && wParam == (IntPtr)NativeMethods.WM_LBUTTONUP && _pressedStartButton != IntPtr.Zero)
+            if (nCode >= 0 && wParam == NativeMethods.WM_LBUTTONDOWN)
             {
-                var pressed = _pressedStartButton;
-                _pressedStartButton = IntPtr.Zero;
-                var point = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam).pt;
-                if (RedirectTaskbarStart && _startButtons.Hit(point, NativeMethods.WindowFromPoint(point)) == pressed)
-                    TaskbarStartClicked?.Invoke(point);
-                return new IntPtr(1);
-            }
-            if (nCode >= 0 && Enabled && wParam.ToInt32() == NativeMethods.WM_LBUTTONDOWN)
-            {
-                var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                var window = NativeMethods.WindowFromPoint(data.pt);
-                if (RedirectTaskbarStart)
+                var first = _previous;
+                _previous = default;
+                if (Enabled && !_checking)
                 {
-                    _pressedStartButton = _startButtons.Hit(data.pt, window);
-                    if (_pressedStartButton != IntPtr.Zero)
-                    {
-                        _lastClickTime = 0;
-                        return new IntPtr(1);
-                    }
-                }
-                if (!IsDesktopSurface(window))
-                {
-                    _lastClickTime = 0;
-                    return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
-                }
-                var isDouble = _lastClickTime != 0
-                               && data.time - _lastClickTime <= DoubleClickMilliseconds
-                               && Math.Abs(data.pt.X - _lastClickPoint.X) <= DoubleClickTolerance
-                               && Math.Abs(data.pt.Y - _lastClickPoint.Y) <= DoubleClickTolerance;
-
-                if (isDouble)
-                {
-                    _lastClickTime = 0;
-                    if ((_iconsSuppressed && NativeMethods.ClassNameOf(window) != "SysListView32") ||
-                        IsEmptyDesktopPoint(data.pt))
-                    {
-                        EmptyDesktopDoubleClicked?.Invoke(this, EventArgs.Empty);
-                    }
-                }
-                else
-                {
-                    _lastClickTime = data.time;
-                    _lastClickPoint = data.pt;
+                    var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                    var click = new Click(NativeMethods.WindowFromPoint(data.pt), data.pt, data.time);
+                    if (IsDoubleClick(first, click, WinForms.SystemInformation.DoubleClickTime,
+                            WinForms.SystemInformation.DoubleClickSize))
+                        _ = CheckDesktopAsync(first, click);
+                    else
+                        _previous = click;
                 }
             }
         }
@@ -112,29 +68,59 @@ public sealed class DesktopMouseWatcher : IDisposable
         return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
-    private static bool IsDesktopSurface(IntPtr window) => window != IntPtr.Zero &&
-        (NativeMethods.IsDesktopWindow(window) ||
-         NativeMethods.IsDesktopWindow(NativeMethods.GetAncestor(window, NativeMethods.GA_ROOT)));
+    internal static bool IsDoubleClick(Click first, Click second, int interval, System.Drawing.Size area) =>
+        first.Window != IntPtr.Zero && first.Window == second.Window &&
+        unchecked(second.Time - first.Time) <= interval &&
+        Math.Abs(second.Point.X - first.Point.X) <= area.Width / 2 &&
+        Math.Abs(second.Point.Y - first.Point.Y) <= area.Height / 2;
 
-    /// <summary>When Explorer icons are visible, double-clicks on items keep their normal action.</summary>
-    private static bool IsEmptyDesktopPoint(POINT point)
+    private async Task CheckDesktopAsync(Click first, Click second)
     {
+        _checking = true;
         try
         {
-            var element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
-            if (element is null)
-            {
-                return false;
-            }
-
-            // 命中的是桌面列表项（也就是图标）就不算空白
-            return element.Current.ControlType != ControlType.ListItem
-                   && element.Current.ControlType != ControlType.DataItem;
+            // Explorer 的 UI Automation 查询可能等待跨进程响应，不能阻塞低级钩子。
+            var empty = await Task.Run(() => IsEmptyDesktop(first, second));
+            if (empty && Enabled && _hook != IntPtr.Zero)
+                EmptyDesktopDoubleClicked?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
             Log.Warn("桌面命中检测失败: " + ex.Message);
-            return false;
+        }
+        finally { _checking = false; }
+    }
+
+    private static bool IsEmptyDesktop(Click first, Click second)
+    {
+        var window = first.Window;
+        var root = NativeMethods.GetAncestor(window, NativeMethods.GA_ROOT);
+        if (!NativeMethods.IsDesktopWindow(root)) return false;
+        var view = NativeMethods.FindDesktopDefView();
+        if (view == IntPtr.Zero || NativeMethods.GetAncestor(view, NativeMethods.GA_ROOT) != root) return false;
+        if (NativeMethods.WindowFromPoint(first.Point) != window ||
+            NativeMethods.WindowFromPoint(second.Point) != window) return false;
+
+        var list = NativeMethods.FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+        var surface = new DesktopSurface(root, NativeMethods.GetAncestor(view, NativeMethods.GA_PARENT), view, list);
+        return surface.IsBackground(first, second, HitTest);
+    }
+
+    // 钩子和 UI Automation 均使用物理屏幕坐标，保留副屏负坐标，不再换算为 WPF 单位。
+    private static ControlType? HitTest(POINT point) =>
+        AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y))?.Current.ControlType;
+
+    internal readonly record struct DesktopSurface(IntPtr Root, IntPtr Parent, IntPtr View, IntPtr List)
+    {
+        internal bool IsBackground(Click first, Click second, Func<POINT, ControlType?> hitTest)
+        {
+            var window = first.Window;
+            if (window == IntPtr.Zero || window != second.Window) return false;
+            // 隐藏图标列表后，壁纸或视图本身接收点击，仍能双击恢复。
+            if (window == View || window == Parent || window == Root) return true;
+            // 两次均须命中列表背景，排除列表项、图标文字和重命名编辑框。
+            return window == List && hitTest(first.Point) == ControlType.List &&
+                   (first.Point.Equals(second.Point) || hitTest(second.Point) == ControlType.List);
         }
     }
 

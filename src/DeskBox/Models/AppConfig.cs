@@ -95,8 +95,7 @@ public sealed class AppConfig
     public int LauncherBackgroundBrightness { get; set; } = 100;
     public int LauncherBackgroundHue { get; set; }
     public int LauncherBackgroundSaturation { get; set; } = 100;
-    public bool LauncherInterceptWinKey { get; set; } = true;
-    public bool LauncherInterceptStartButton { get; set; } = true;
+    public bool LauncherHotkeyEnabled { get; set; } = true;
     public bool LauncherHideGroupedApps { get; set; }
     public List<GroupEntry> LauncherUngroupedEntries { get; set; } = new();
     public Dictionary<string, string> LauncherDisplayNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);

@@ -82,7 +82,7 @@ public partial class App : Application
         StartupTrace.Mark("App 构造（WPF 入口）");
     }
 
-    internal App(AppInstance? instance, DesktopIconLayer iconLayer, StartupDesktop? startupDesktop) : this()
+    internal App(AppInstance? instance, DesktopIconLayer? iconLayer, StartupDesktop? startupDesktop) : this()
     {
         _instance = instance;
         _iconLayer = iconLayer;
@@ -99,6 +99,16 @@ public partial class App : Application
 
         if (e.Args.Contains("--desktop-icons-probe"))
         {
+            var view = NativeMethods.FindDesktopDefView();
+            var list = view == IntPtr.Zero ? IntPtr.Zero : NativeMethods.FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+            var taskbars = NativeMethods.FindTaskbarWindows();
+            Log.Info($"桌面显隐：系统设置可见={_shell.IconsVisible}，图标列表可见={NativeMethods.IsWindowVisible(list)}，" +
+                $"可见任务栏={taskbars.Count(NativeMethods.IsWindowVisible)}/{taskbars.Count}");
+            if (e.Args.Contains("--visibility-only"))
+            {
+                Shutdown();
+                return;
+            }
             if (e.Args.Contains("--refresh"))
             {
                 DesktopViewInterop.RefreshForDiagnostics();
@@ -139,7 +149,7 @@ public partial class App : Application
             return;
         }
 
-        _launcherMode = !e.Args.Contains("--desktop-boxes", StringComparer.OrdinalIgnoreCase);
+        _launcherMode = _iconLayer is null;
         _instance!.CommandReceived += args => Dispatcher.BeginInvoke(() =>
         {
             if (_exiting) return;
@@ -291,14 +301,12 @@ public partial class App : Application
             CreateTray();
         }
 
-        if (!_launcherMode)
-        {
-            _mouseWatcher = new DesktopMouseWatcher { Enabled = _config.HideIconsOnDoubleClick };
-            _mouseWatcher.EmptyDesktopDoubleClicked += (_, _) => Dispatcher.BeginInvoke(ToggleIconsFromUser);
-            _mouseWatcher.Start();
-            SyncTaskbarVisibility();
-            LogStartupStage("鼠标钩子");
-        }
+        if (_launcherMode) RefreshWinKey();
+        else SyncTaskbarVisibility();
+        _mouseWatcher = new DesktopMouseWatcher { Enabled = _config.HideIconsOnDoubleClick };
+        _mouseWatcher.EmptyDesktopDoubleClicked += (_, _) => Dispatcher.BeginInvoke(ToggleIconsFromUser);
+        _mouseWatcher.Start();
+        LogStartupStage("鼠标钩子");
 
         // 右键菜单改由设置窗口承担，这里把历史版本写过的注册项清掉
         if (ContextMenuRegistrar.IsRegistered())
@@ -1463,10 +1471,6 @@ public partial class App : Application
                 ToggleIconsFromUser();
                 break;
 
-            case "toggletaskbar":
-                if (_launcherMode) ToggleLauncherTaskbar();
-                break;
-
             case "settings":
                 ShowSettings();
                 break;
@@ -1740,8 +1744,17 @@ public partial class App : Application
         _tray?.ShowInfo("DeskBox", $"已还原 {restored} 项。");
     }
 
-    private void ToggleIconsFromUser()
+    private async void ToggleIconsFromUser()
     {
+        if (_exiting) return;
+        if (_launcherMode)
+        {
+            // 直接使用资源管理器的“显示桌面图标”，与面板分组、旧版格子和任务栏互相独立。
+            if (!await Task.Run(_shell.ToggleIcons) && !_exiting)
+                _tray?.ShowInfo("简桌", "无法切换桌面图标，请稍后重试。");
+            return;
+        }
+
         _config.IconsHiddenByApp = !_config.IconsHiddenByApp;
         var wantVisible = !_config.IconsHiddenByApp;
         UpdateDesktopVisibility();
@@ -1905,9 +1918,8 @@ public partial class App : Application
             return;
         }
 
-        _tray.ItemToggleIcons.Text = _launcherMode
-            ? (_launcherTaskbarHidden ? "显示任务栏" : "隐藏任务栏")
-            : (_config.IconsHiddenByApp ? "显示桌面图标" : "隐藏桌面图标");
+        var iconsVisible = _launcherMode ? _shell.IconsVisible : !_config.IconsHiddenByApp;
+        _tray.ItemToggleIcons.Text = iconsVisible ? "隐藏桌面图标" : "显示桌面图标";
         _tray.ItemUndo.Enabled = _config.LastOrganize.Count > 0;
         _tray.ItemBoxRoot.Text = $"打开分组配置文件夹（{(_launcherMode ? _config.Boxes.Count : _boxes.Count)} 个分组）";
     }
@@ -1920,7 +1932,7 @@ public partial class App : Application
 
         if (_mouseWatcher is not null)
         {
-            _mouseWatcher.Enabled = _launcherMode || _config.HideIconsOnDoubleClick;
+            _mouseWatcher.Enabled = _config.HideIconsOnDoubleClick;
         }
 
         var hiddenFilesChanged = _config.ShowHiddenFiles != _lastShowHiddenFiles;
@@ -1932,7 +1944,7 @@ public partial class App : Application
         }
         if (_launcherMode)
         {
-            RefreshLauncherInput();
+            RefreshWinKey();
             _launcher?.RefreshAppearance();
         }
 

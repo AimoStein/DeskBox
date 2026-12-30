@@ -597,21 +597,21 @@
                                             <CheckBox x:Name="ChkAutoStart" Grid.Column="1" Style="{StaticResource SwitchCheck}" Checked="Toggle_Changed" Unchecked="Toggle_Changed" AutomationProperties.Name="开机自动启动" />
                                         </Grid>
                                         <TextBlock Text="登录 Windows 后自动运行简桌。" Style="{StaticResource Caption}" />
-                                        <Grid x:Name="LauncherWinKeyRow" Margin="0,18,0,0" Visibility="Collapsed">
+                                        <Grid x:Name="LauncherHotkeyRow" Margin="0,18,0,0" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="单按 Win 打开简桌" Style="{StaticResource RowLabel}" />
-                                            <CheckBox x:Name="ChkLauncherWinKey" Grid.Column="1" Style="{StaticResource SwitchCheck}" Checked="Toggle_Changed" Unchecked="Toggle_Changed" AutomationProperties.Name="单按 Win 打开简桌" />
+                                            <TextBlock Text="按 Win + ` 切换简桌面板" Style="{StaticResource RowLabel}" ToolTip="反引号键通常在数字 1 左侧，与 ~ 共用。" />
+                                            <CheckBox x:Name="ChkLauncherHotkey" Grid.Column="1" Style="{StaticResource SwitchCheck}" Checked="Toggle_Changed" Unchecked="Toggle_Changed" AutomationProperties.Name="按 Win 和反引号键切换简桌面板" />
                                         </Grid>
-                                        <Grid x:Name="LauncherStartButtonRow" Margin="0,12,0,0" Visibility="Collapsed">
+                                        <Grid x:Name="LauncherDoubleClickRow" Margin="0,12,0,0" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="点击任务栏开始按钮打开简桌" Style="{StaticResource RowLabel}" Margin="0,0,8,0" />
-                                            <CheckBox x:Name="ChkLauncherStartButton" Grid.Column="1" Style="{StaticResource SwitchCheck}" Checked="Toggle_Changed" Unchecked="Toggle_Changed" AutomationProperties.Name="点击任务栏开始按钮打开简桌" />
+                                            <TextBlock Text="双击桌面空白处切换图标" Style="{StaticResource RowLabel}" Margin="0,0,8,0" />
+                                            <CheckBox x:Name="ChkLauncherDoubleClick" IsChecked="{Binding IsChecked, ElementName=ChkDoubleClick, Mode=TwoWay}" Grid.Column="1" Style="{StaticResource SwitchCheck}" AutomationProperties.Name="双击桌面空白处隐藏或显示图标" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>

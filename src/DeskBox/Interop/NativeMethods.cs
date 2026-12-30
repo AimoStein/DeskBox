@@ -99,6 +99,7 @@ public static class NativeMethods
 
     /// <summary>资源管理器「显示桌面图标」菜单命令 ID。</summary>
     public const int CMD_TOGGLE_DESKTOP_ICONS = 0x7402;
+    internal const uint SMTO_ABORTIFHUNG = 0x0002;
 
     public static readonly IntPtr HWND_BOTTOM = new(1);
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
@@ -187,8 +188,9 @@ public static class NativeMethods
         [MarshalAs(UnmanagedType.LPWStr)] string? dwItem1,
         [MarshalAs(UnmanagedType.LPWStr)] string? dwItem2);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr SendMessageTimeout(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -220,6 +222,7 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
+    internal const uint GA_PARENT = 1;
     public const uint GA_ROOT = 2;
 
     [DllImport("user32.dll")]
@@ -761,6 +764,7 @@ public static class NativeMethods
             // 兜底：直接扫描顶层窗口（只在缓存失效后才会走到这里）
             EnumWindows((top, _) =>
             {
+                if (ClassNameOf(top) is not ("Progman" or "WorkerW")) return true;
                 var view = FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null);
                 if (view != IntPtr.Zero)
                 {

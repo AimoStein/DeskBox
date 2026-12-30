@@ -11,22 +11,42 @@ internal static class LauncherSelfTest
 {
     internal static void Run(Action<string, bool, string> check, string sandbox)
     {
-        const int win = 0x5B, rightWin = 0x5C;
-        var candidate = 0;
-        bool Press(int key, bool repeated = false, bool modified = false) =>
-            WindowsKeyLauncher.Observe(ref candidate, key, true, repeated, modified);
-        bool Release(int key) => WindowsKeyLauncher.Observe(ref candidate, key, false, false, false);
+        const int wmHotkey = 0x0312, modWin = 0x0008, backtick = 0xC0;
+        bool Matches(int key, int modifiers) =>
+            WindowsKeyLauncher.IsLauncherHotkey(wmHotkey, 1, (key << 16) | modifiers);
+        check("开始面板-默认响应 Win + 反引号",
+            new AppConfig().LauncherHotkeyEnabled && Matches(backtick, modWin), "");
+        check("开始面板-单按 Win、反引号及其他快捷键不触发",
+            !Matches(0x5B, 0) && !Matches(0x5C, 0) && !Matches(backtick, 0) &&
+            !Matches(0x44, modWin) && !Matches(backtick, modWin | 0x04), "");
+        check("开始面板-只处理对应的全局热键消息",
+            Matches(backtick, modWin | 0x4000) &&
+            !WindowsKeyLauncher.IsLauncherHotkey(wmHotkey, 2, (backtick << 16) | modWin) &&
+            !WindowsKeyLauncher.IsLauncherHotkey(0x0100, 1, (backtick << 16) | modWin), "");
+        var previousSettings = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(
+            """{"LauncherInterceptWinKey":false,"LauncherInterceptStartButton":true,"Boxes":[{"Title":"工具","IsVirtual":true}]}""");
+        check("开始面板-旧版接管设置不影响新快捷键和原有分组",
+            previousSettings is { LauncherHotkeyEnabled: true, HideIconsOnDoubleClick: true } &&
+            previousSettings.Boxes.Single().Title == "工具", "");
 
-        check("开始面板-松开单独 Win 键时只触发一次",
-            !Press(win) && !Press(win, repeated: true) && Release(win) && !Release(win), "");
-        check("开始面板-Win 组合键和双 Win 键不触发面板",
-            new[] { 0x44, 0x45, 0x4C, 0x09, rightWin }.All(key =>
-                !Press(win) && !Press(key, modified: true) && !Release(key) && !Release(win)), "");
-        check("开始面板-支持右 Win 单键且预按 Shift 不触发",
-            !Press(rightWin, modified: true) && !Release(rightWin) && !Press(rightWin) && Release(rightWin), "");
-        check("开始面板-全屏中松开先前按住的移动键不取消单按 Win",
-            !Press(0x57) && !Press(win) && !Release(0x57) && Release(win) &&
-            !Press(rightWin) && !Press(0x57) && !Release(0x57) && !Release(rightWin), "");
+        var preferences = new AppConfig();
+        var settings = new SettingsWindow(preferences, launcherMode: true);
+        try
+        {
+            settings.RefreshState();
+            var hotkey = (CheckBox)settings.FindName("ChkLauncherHotkey");
+            var doubleClick = (CheckBox)settings.FindName("ChkLauncherDoubleClick");
+            var bothEnabled = hotkey.IsChecked == true && doubleClick.IsChecked == true;
+            doubleClick.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            check("开始面板-关闭双击不改变快捷键或任务栏设置",
+                bothEnabled && !preferences.HideIconsOnDoubleClick && preferences.LauncherHotkeyEnabled &&
+                preferences.HideTaskbarWithIcons, "");
+            doubleClick.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            hotkey.IsChecked = false;
+            check("开始面板-关闭快捷键仍可双击桌面空白处",
+                preferences.HideIconsOnDoubleClick && !preferences.LauncherHotkeyEnabled, "");
+        }
+        finally { settings.Close(); }
 
         var blender = LaunchEntry.FromPath(Path.Combine(sandbox, "Blender 5.3.lnk"));
         var spacedName = LaunchEntry.FromPath(Path.Combine(sandbox, "b-l"));

@@ -103,6 +103,7 @@ public static class SelfTest
             // 7) 桌面图标视图可定位（双击隐藏依赖它）
             var defView = Interop.NativeMethods.FindDesktopDefView();
             Check("找到桌面图标视图", defView != IntPtr.Zero, $"hwnd=0x{defView.ToInt64():X}");
+            DesktopMouseWatcherSelfTest.Run(Check);
 
             // 8) 内存中的配置序列化往返
             var config = new AppConfig();

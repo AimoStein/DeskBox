@@ -18,9 +18,10 @@ internal static class Program
             return;
         }
 
-        using var icons = new DesktopIconLayer();
-        var preview = !diagnostics && args.Contains("--desktop-boxes", StringComparer.OrdinalIgnoreCase) &&
-            args.Contains("--startup", StringComparer.OrdinalIgnoreCase)
+        // 只有显式启用旧版桌面格子才接管 Explorer 的图标层。
+        using var icons = !diagnostics && args.Contains("--desktop-boxes", StringComparer.OrdinalIgnoreCase)
+            ? new DesktopIconLayer() : null;
+        var preview = icons is not null && args.Contains("--startup", StringComparer.OrdinalIgnoreCase)
             ? new StartupDesktop(icons) : null;
         try
         {

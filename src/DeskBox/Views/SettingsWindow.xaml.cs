@@ -34,8 +34,8 @@ public partial class SettingsWindow : Window
             BoxRadiusRow.Visibility = Visibility.Collapsed;
             LegacyGlassCard.Visibility = Visibility.Collapsed;
             LauncherColorCard.Visibility = Visibility.Visible;
-            LauncherWinKeyRow.Visibility = Visibility.Visible;
-            LauncherStartButtonRow.Visibility = Visibility.Visible;
+            LauncherHotkeyRow.Visibility = Visibility.Visible;
+            LauncherDoubleClickRow.Visibility = Visibility.Visible;
             LauncherLayerGapRow.Visibility = Visibility.Visible;
             SlLauncherLayerGap.Minimum = AppConfig.MinimumLauncherLayerGap;
             SlLauncherLayerGap.Maximum = AppConfig.MaximumLauncherLayerGap;
@@ -124,8 +124,7 @@ public partial class SettingsWindow : Window
         {
             ChkAutoStart.IsChecked = AutoStart.IsEnabled;
             ChkAutoCheckUpdates.IsChecked = _config.AutoCheckForUpdates;
-            ChkLauncherWinKey.IsChecked = _config.LauncherInterceptWinKey;
-            ChkLauncherStartButton.IsChecked = _config.LauncherInterceptStartButton;
+            ChkLauncherHotkey.IsChecked = _config.LauncherHotkeyEnabled;
             ChkDoubleClick.IsChecked = _config.HideIconsOnDoubleClick;
             ChkHideGroups.IsChecked = _config.HideBoxesWithIcons;
             ChkHideTaskbar.IsChecked = _config.HideTaskbarWithIcons;
@@ -166,7 +165,7 @@ public partial class SettingsWindow : Window
                 : $"上次整理：{_config.LastOrganizeTime}，共 {_config.LastOrganize.Count} 项。";
 
             BtnUndo.IsEnabled = _config.LastOrganize.Count > 0;
-            LblHint.Text = _launcherMode ? "双击桌面空白处可切换任务栏显示。" : _config.HideIconsOnDoubleClick
+            LblHint.Text = _launcherMode ? "分组只在简桌面板中显示，桌面图标由 Windows 管理。" : _config.HideIconsOnDoubleClick
                 ? (_config.HideTaskbarWithIcons
                     ? "提示：双击桌面可隐藏原图标和任务栏，分组是否隐藏由上方开关决定。"
                     : "提示：双击桌面可隐藏原图标，分组是否隐藏由上方开关决定。")
@@ -223,11 +222,7 @@ public partial class SettingsWindow : Window
         _config.HideIconsOnDoubleClick = ChkDoubleClick.IsChecked == true;
         _config.HideBoxesWithIcons = ChkHideGroups.IsChecked == true;
         _config.AutoCheckForUpdates = ChkAutoCheckUpdates.IsChecked == true;
-        if (_launcherMode)
-        {
-            _config.LauncherInterceptWinKey = ChkLauncherWinKey.IsChecked == true;
-            _config.LauncherInterceptStartButton = ChkLauncherStartButton.IsChecked == true;
-        }
+        if (_launcherMode) _config.LauncherHotkeyEnabled = ChkLauncherHotkey.IsChecked == true;
         _config.HideTaskbarWithIcons = ChkHideTaskbar.IsChecked == true;
         _config.ShowHiddenFiles = ChkHidden.IsChecked == true;
         _config.OrganizeShortcuts = ChkShortcuts.IsChecked == true;
@@ -235,7 +230,7 @@ public partial class SettingsWindow : Window
         _config.AvoidBoxOverlap = ChkAvoidOverlap.IsChecked == true;
         _config.LiquidGlassEnabled = ChkGlass.IsChecked == true;
 
-        if (ChkAutoStart.IsChecked == true != AutoStart.IsEnabled)
+        if (sender == ChkAutoStart && (ChkAutoStart.IsChecked == true) != AutoStart.IsEnabled)
         {
             AutoStart.Set(ChkAutoStart.IsChecked == true);
             _config.AutoStart = ChkAutoStart.IsChecked == true;

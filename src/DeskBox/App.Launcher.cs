@@ -1,4 +1,3 @@
-using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using DeskBox.Interop;
@@ -11,7 +10,6 @@ public partial class App
 {
     private bool _launcherMode;
     private LauncherWindow? _launcher;
-    private DesktopClockWindow? _desktopClock;
     private WindowsKeyLauncher? _winKey;
     private LauncherCatalog _launcherCatalog = new(Array.Empty<LaunchEntry>(), Array.Empty<LaunchEntry>());
     private DispatcherTimer? _launcherRefresh;
@@ -19,12 +17,10 @@ public partial class App
     private bool _launcherScanning;
     private bool _launcherScanPending;
     private int _launcherCatalogRevision;
-    private bool _launcherTaskbarHidden;
     private readonly Dictionary<string, FileSystemWatcher> _launcherWatchers = new(StringComparer.OrdinalIgnoreCase);
 
     private void StartLauncher(bool firstRun, string[] args)
     {
-        _iconLayer?.Suppress();
         _launcher = new LauncherWindow(_config);
         _launcher.IsVisibleChanged += (_, _) =>
         {
@@ -39,13 +35,7 @@ public partial class App
         _launcher.ShortcutDeleted += RemoveLauncherShortcut;
         _launcher.SettingsRequested += () => ShowSettings(_launcher);
         RefreshLauncher();
-        _mouseWatcher = new DesktopMouseWatcher(iconsSuppressed: true);
-        _mouseWatcher.EmptyDesktopDoubleClicked += (_, _) => Dispatcher.BeginInvoke(ToggleLauncherTaskbar);
-        _mouseWatcher.TaskbarStartClicked += point => Dispatcher.BeginInvoke(
-            () => ToggleLauncher(point), DispatcherPriority.Input);
-        _mouseWatcher.Start();
-        RefreshLauncherInput();
-        WatchLauncher(hideDesktop: true);
+        WatchLauncher();
         _startupComplete = true;
         RestoreStartupPriority();
         LogStartupStage("开始面板已就绪");
@@ -68,25 +58,12 @@ public partial class App
         _launcher.ShortcutDeleted += RemoveLauncherShortcut;
         _launcher.Closed += (_, _) => Shutdown();
         RefreshLauncher();
-        WatchLauncher(hideDesktop: false);
+        WatchLauncher();
         _launcher.Open();
     }
 
-    private void WatchLauncher(bool hideDesktop)
+    private void WatchLauncher()
     {
-        var suppressed = false;
-        void RefreshDesktop()
-        {
-            if (_launcher is { IsVisible: false }) _taskbar?.RestoreFullscreen();
-            if (_iconLayer?.Suppress() == true && !suppressed)
-            {
-                suppressed = true;
-                Log.Info("开始面板：Explorer 桌面图标层已隐藏。");
-            }
-            RefreshDesktopClock();
-            if (_mouseWatcher is not null) _ = _mouseWatcher.RefreshStartButtonsAsync();
-        }
-        if (hideDesktop) RefreshDesktop();
         _launcherDebounce = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _launcherDebounce.Tick += async (_, _) =>
         {
@@ -97,29 +74,12 @@ public partial class App
         _launcherRefresh = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _launcherRefresh.Tick += (_, _) =>
         {
-            // Explorer may start after DeskBox or restart during the session.
-            if (hideDesktop) RefreshDesktop();
+            if (_launcher is { IsVisible: false }) _taskbar?.RestoreFullscreen();
             if (++checks % 8 == 0) RequestLauncherScan();
         };
         _launcherRefresh.Start();
         RefreshLauncherWatchers();
         RequestLauncherScan();
-    }
-
-    private void RefreshDesktopClock()
-    {
-        var owner = NativeMethods.DesktopOwnerWindow();
-        if (_exiting || owner == IntPtr.Zero) return;
-        if (_desktopClock is not { } clock || !NativeMethods.IsWindow(clock.Handle))
-        {
-            clock = new DesktopClockWindow();
-            _desktopClock = clock;
-            clock.Closed += (_, _) =>
-            {
-                if (_desktopClock == clock) _desktopClock = null;
-            };
-        }
-        clock.ShowOnDesktop(owner);
     }
 
     private void OpenLauncher()
@@ -128,7 +88,7 @@ public partial class App
         _launcher.Open();
     }
 
-    private async void ToggleLauncher(POINT? point, IntPtr source = default)
+    private async void ToggleLauncher(IntPtr source)
     {
         if (_exiting || _launcher is null) return;
         if (_launcher.IsVisible && _launcher.IsSessionActive)
@@ -137,7 +97,7 @@ public partial class App
             return;
         }
 
-        _launcher.Open(point, source);
+        _launcher.Open(source);
         if (!DesktopTaskbar.IsFullscreen(source)) return;
 
         var handle = new WindowInteropHelper(_launcher).Handle;
@@ -148,37 +108,20 @@ public partial class App
             if (_exiting || !_launcher.IsVisible) return;
             if (NativeMethods.GetForegroundWindow() == source) NativeMethods.SetForegroundWindow(handle);
         }
-        if (!_launcherTaskbarHidden && NativeMethods.GetForegroundWindow() == handle)
+        if (NativeMethods.GetForegroundWindow() == handle)
             (_taskbar ??= new DesktopTaskbar()).ShowForLauncher(source);
-    }
-
-    private void ToggleLauncherTaskbar()
-    {
-        if (_exiting) return;
-        _launcherTaskbarHidden = !_launcherTaskbarHidden;
-        _taskbar ??= new DesktopTaskbar();
-        _taskbar.SetHidden(_launcherTaskbarHidden);
-        if (!_launcherTaskbarHidden && _mouseWatcher is not null) _ = _mouseWatcher.RefreshStartButtonsAsync();
-        var windows = NativeMethods.FindTaskbarWindows();
-        Log.Info($"开始面板：{(_launcherTaskbarHidden ? "隐藏" : "显示")}任务栏，当前可见 {windows.Count(NativeMethods.IsWindowVisible)}/{windows.Count}。");
-    }
-
-    private void RefreshLauncherInput()
-    {
-        RefreshWinKey();
-        if (_mouseWatcher is not { } mouseWatcher) return;
-        mouseWatcher.RedirectTaskbarStart = _config.LauncherInterceptStartButton;
-        _ = mouseWatcher.RefreshStartButtonsAsync();
     }
 
     private void RefreshWinKey()
     {
-        if (_config.LauncherInterceptWinKey)
+        if (_config.LauncherHotkeyEnabled)
         {
             if (_winKey is not null) return;
-            var hook = new WindowsKeyLauncher(Dispatcher, source => ToggleLauncher(null, source));
-            if (hook.Start()) _winKey = hook;
-            else hook.Dispose();
+            _winKey = WindowsKeyLauncher.TryRegister(ToggleLauncher);
+            if (_winKey is null)
+                _tray?.ShowInfo("简桌快捷键不可用", "无法注册 Win + `，请检查快捷键冲突。双击托盘图标仍可打开简桌。");
+            else
+                Log.Info("开始面板已注册快捷键 Win + `。");
         }
         else
         {
@@ -192,7 +135,6 @@ public partial class App
         _launcherCatalogRevision++;
         RefreshLauncher();
         RefreshLauncherWatchers();
-        RefreshLauncherInput();
         RequestLauncherScan();
         ScheduleSave();
     }

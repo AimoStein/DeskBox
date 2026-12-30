@@ -137,7 +137,7 @@ internal partial class LauncherWindow : Window
         ApplyBackgroundColor();
     }
 
-    internal void Open(POINT? anchor = null, IntPtr source = default)
+    internal void Open(IntPtr source = default)
     {
         if (IsVisible && Search.IsKeyboardFocusWithin) Keyboard.Focus(PanelRoot);
         ResetSearch();
@@ -149,14 +149,12 @@ internal partial class LauncherWindow : Window
             return;
         }
         var foreground = NativeMethods.IsWindow(source) ? source : NativeMethods.GetForegroundWindow();
-        if (anchor is null && foreground != IntPtr.Zero)
+        if (foreground != IntPtr.Zero)
             PositionNearTaskbar(WinForms.Screen.FromHandle(foreground), MonitorScale(foreground));
         else
         {
             var cursor = WinForms.Cursor.Position;
-            var point = anchor ?? new POINT(cursor.X, cursor.Y);
-            var screen = WinForms.Screen.FromPoint(new System.Drawing.Point(point.X, point.Y));
-            PositionNearTaskbar(screen, DpiScale(MonitorFromPoint(point, 2)));
+            PositionNearTaskbar(WinForms.Screen.FromPoint(cursor), DpiScale(MonitorFromPoint(new POINT(cursor.X, cursor.Y), 2)));
         }
         Topmost = true;
         Show();
