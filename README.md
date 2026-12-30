@@ -35,6 +35,14 @@ Windows + .NET 8 SDK，在仓库根目录运行：
 dotnet publish src/DeskBox/DeskBox.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
 ```
 
+已安装 .NET 8 桌面运行时（x64）时，可构建轻量版。它复用系统运行时，输出到 `dist/lite/DeskBox.exe`，与免安装版分开存放。
+
+```powershell
+dotnet publish src/DeskBox/DeskBox.csproj -c Release -p:PublishProfile=Lite
+```
+
+发布页的 `DeskBox-lite-win-x64.zip` 解压后即可使用。要保持轻量版，请手动下载轻量包替换程序。应用内更新会下载包含运行时的免安装版。
+
 ## 许可
 
 简桌采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)。除 Anthropic 及许可第 2 条列明的其他主体外，使用者可按条款修改、分发和商用。再分发时须保留版权声明、许可声明及第 2 条的限制。

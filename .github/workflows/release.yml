@@ -39,11 +39,21 @@ jobs:
             size = (Get-Item release/DeskBox.exe).Length
             sha256 = $hash
           } | ConvertTo-Json | Set-Content release/update.json -Encoding utf8
+      - name: Package lightweight executable
+        shell: pwsh
+        run: |
+          dotnet publish src/DeskBox/DeskBox.csproj -c Release -p:PublishProfile=Lite
+          if ($LASTEXITCODE -ne 0) { throw 'Lite publish failed.' }
+          $zip = 'release/DeskBox-lite-win-x64.zip'
+          Compress-Archive -LiteralPath dist/lite/DeskBox.exe -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  DeskBox-lite-win-x64.zip" | Add-Content release/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: DeskBox-win-x64
           path: |
             release/DeskBox.exe
+            release/DeskBox-lite-win-x64.zip
             release/SHA256SUMS.txt
             release/update.json
       - name: Create release
@@ -54,5 +64,5 @@ jobs:
         run: |
           $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
           $noteArguments = if (Test-Path -LiteralPath $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
-          gh release create $env:GITHUB_REF_NAME release/DeskBox.exe release/SHA256SUMS.txt release/update.json --verify-tag --title "DeskBox $env:GITHUB_REF_NAME" @noteArguments
+          gh release create $env:GITHUB_REF_NAME release/DeskBox.exe release/DeskBox-lite-win-x64.zip release/SHA256SUMS.txt release/update.json --verify-tag --title "DeskBox $env:GITHUB_REF_NAME" @noteArguments
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed.' }
